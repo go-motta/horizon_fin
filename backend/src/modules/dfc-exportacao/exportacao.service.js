@@ -28,7 +28,6 @@ const COMPONENTE_CEF = {
   CEF_AMORTIZACAO: 'Amortização',
 };
 const ORIGEM_EXTRATO = { CP: 'Contas a pagar', CR: 'Contas a receber', BC: 'Bancário', CX: 'Caixa' };
-const PESSOA = { receber: 'client_name', pagar: 'creditor_name' };
 
 const PLANO_GLOBAL = 'Global';
 const PLANO_PROPRIO = 'Próprio do centro';
@@ -163,22 +162,20 @@ async function baseProjetado(empresaId, fluxo, centros) {
     });
   }
 
-  // SIENGE - AGING: parcelas que vencem no mês, no rateio natureza × centro.
+  // SIENGE - AGING: parcelas que vencem no mês, no rateio natureza × centro — o número do Aging
+  // (dfc-aging::fonte).
   const agings = porOrigem('SIENGE_AGING');
   if (agings.length) {
     for (const tipo of ['receber', 'pagar']) {
       const t = dfcAging.TIPOS[tipo];
       const { rows } = await pool.query(
-        `SELECT cat.cost_center_id::int AS centro_id, cat.financial_category_id AS conta, to_char(i.due_date, 'YYYY-MM') AS mes,
-                i.bill_id, i.installment_id, i.document_identification_id AS doc, i.document_number, i.${PESSOA[tipo]} AS pessoa,
-                to_char(i.issue_date, 'YYYY-MM-DD') AS emissao, to_char(i.due_date, 'YYYY-MM-DD') AS vencimento,
-                i.balance_amount, ${t.valor} AS valor_parcela, COALESCE(cat.financial_category_rate, 0) AS rateio,
-                ${tipo === 'receber' ? 'btrim(i.payment_term_id)' : 'NULL'} AS tipo_parcela
-           FROM ${t.categorias} cat
-           JOIN ${t.parcelas} i ON i.empresa_id = cat.empresa_id AND i.bill_id = cat.bill_id AND i.installment_id = cat.installment_id
-          WHERE cat.empresa_id = $1 AND cat.cost_center_id = ANY($2::bigint[])
-            AND i.due_date >= $3::date AND i.due_date < $4::date AND ${t.filtro}
-          ORDER BY i.due_date, i.bill_id, i.installment_id`,
+        `SELECT f.centro_id::int AS centro_id, f.conta, to_char(f.due_date, 'YYYY-MM') AS mes,
+                f.bill_id, f.installment_id, f.document_identification_id AS doc, f.document_number, f.pessoa,
+                to_char(f.issue_date, 'YYYY-MM-DD') AS emissao, to_char(f.due_date, 'YYYY-MM-DD') AS vencimento,
+                f.aberto, f.valor_parcela, f.frac, f.tipo_parcela
+           FROM ${dfcAging.fonte(tipo)} f
+          WHERE f.centro_id = ANY($2::bigint[]) AND f.due_date >= $3::date AND f.due_date < $4::date
+          ORDER BY f.due_date, f.bill_id, f.installment_id`,
         [empresaId, centrosDe(agings), de, ate]
       );
       rows.forEach((r) => {
@@ -187,7 +184,7 @@ async function baseProjetado(empresaId, fluxo, centros) {
           (r.tipo_parcela && celulas.get(chave(r.centro_id, Number(r.conta), r.mes, r.tipo_parcela))) ||
           celulas.get(chave(r.centro_id, Number(r.conta), r.mes));
         if (!c || c.origem !== 'SIENGE_AGING') return;
-        const valor = (Number(r.valor_parcela) * Number(r.rateio) * t.sinal) / 100;
+        const valor = Number(r.valor_parcela) * Number(r.frac) * t.sinal;
         if (!valor) return;
         c.itens.push({
           fonte: tipo === 'pagar' ? 'Aging a pagar' : 'Aging a receber',
@@ -197,8 +194,8 @@ async function baseProjetado(empresaId, fluxo, centros) {
           emissao: r.emissao,
           vencimento: r.vencimento,
           valor_base: r2(Number(r.valor_parcela) * t.sinal),
-          percentual: Number(r.rateio) / 100,
-          saldo_aberto: r.balance_amount === null ? null : Number(r.balance_amount),
+          percentual: Number(r.frac),
+          saldo_aberto: r2(Number(r.aberto)),
           valor,
         });
       });

@@ -28,7 +28,7 @@ Extrato bancário do Sienge (v1/accounts-statements) de todas as contas, rateado
 ## Projetado = última versão salva do Orçamento (aba Projeções)
 Cada valor (centro × natureza × mês) tem uma Origem Projeção, definida na natureza (aba Plano Contas):
 - HORIZON - INFORMADO: digitado à mão na aba Projeções.
-- SIENGE - AGING: parcelas do contas a receber (original − desconto + taxas) e a pagar (original + desconto − taxas, negativo), no mês do vencimento, pelo % de rateio natureza × centro. Previsões financeiras (documento PREVISÃO) não entram.
+- SIENGE - AGING: o mesmo número título a título do Aging List, no mês do vencimento — em aberto, o saldo do Aging (a receber: saldo corrigido; a pagar: saldo − desconto − imposto, negativo), mais o que foi baixado com dinheiro (recebimento/pagamento ou adiantamento) do mês do vencimento em diante. Parcela baixada antes do mês do vencimento (antecipação, reparcelamento, distrato, substituição) não entra. Rateio do Aging (% da linha ÷ soma dos % da parcela). Previsões financeiras não entram.
 - SIENGE - EMPRESARIAL DESEMBOLSO: Orçamento Empresarial do Sienge (última versão de cada orçamento), deslocado pelo prazo médio de desembolso da natureza (ficha de desembolso; meses = prazo médio ÷ 30, arredondado). Saída, negativo.
 - CEF - NOVO REGISTRO / MEDIÇÃO / CRÉDITO PJ / JUROS / AMORTIZAÇÃO: Projeção CEF da obra (motor da planilha), ver abaixo.
 - O Orçamento só muda ao "Salvar Versão": as fontes podem ter mudado depois; o detalhamento mostra a diferença.

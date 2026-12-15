@@ -81,6 +81,11 @@ const REALIZADO = [
   { tabela: 'sie_extrato_contas_rateio', filtro: daEmpresa },
   { tabela: 'sie_extrato_contas_sincronizacoes', filtro: daEmpresa },
   { tabela: 'sie_income', filtro: daEmpresa },
+  // Baixas das parcelas a receber: o Aging do Orçamento soma o que foi recebido no mês do vencimento
+  // (dfc-aging::fonte) — fotografadas junto com sie_income, para o saldo e as baixas serem do mesmo dia.
+  // Versões tiradas antes disto não têm a cópia e leem as baixas do public (fonte só conta as de antes do
+  // dia da base, então não duplica).
+  { tabela: 'sie_income_recebimentos', filtro: daEmpresa },
   // Saldo das Contas Horizon (o Saldo Inicial do mês atual quando a configuração do saldo é HORIZON).
   { tabela: 'saldos_contas_bancarias', filtro: daEmpresa },
   { tabela: 'saldos_bloqueios', filtro: daEmpresa },

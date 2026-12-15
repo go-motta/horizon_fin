@@ -228,8 +228,7 @@ async function informado(empresaId, centroId, conta, mes, tipo = '') {
 }
 
 // SIENGE - AGING: as parcelas do contas a receber / a pagar que vencem no mês, no rateio da
-// natureza × centro — a mesma conta de dfc-aging::aging, parcela a parcela.
-const PESSOA = { receber: 'client_name', pagar: 'creditor_name' };
+// natureza × centro — a mesma conta de dfc-aging::aging (dfc-aging::fonte), parcela a parcela.
 // `tipoParcela`: só as parcelas a receber daquele tipo (linha de máscara por tipo de parcela —
 // dfc-aging::agingPorTipo); sem ele, a receber e a pagar da conta, como sempre.
 async function aging(empresaId, centroId, conta, mes, tipoParcela) {
@@ -239,22 +238,20 @@ async function aging(empresaId, centroId, conta, mes, tipoParcela) {
   for (const tipo of porTipo ? ['receber'] : ['receber', 'pagar']) {
     const t = dfcAging.TIPOS[tipo];
     const { rows } = await pool.query(
-      `SELECT i.bill_id, i.installment_id, i.document_identification_id AS doc, i.document_number, i.${PESSOA[tipo]} AS pessoa,
-              to_char(i.issue_date, 'YYYY-MM-DD') AS emissao, to_char(i.due_date, 'YYYY-MM-DD') AS vencimento,
-              i.original_amount, i.discount_amount, i.tax_amount, i.balance_amount,
-              ${t.valor} AS valor_parcela, COALESCE(cat.financial_category_rate, 0) AS rateio
-         FROM ${t.categorias} cat
-         JOIN ${t.parcelas} i ON i.empresa_id = cat.empresa_id AND i.bill_id = cat.bill_id AND i.installment_id = cat.installment_id
-        WHERE cat.empresa_id = $1 AND cat.cost_center_id = $2 AND cat.financial_category_id = $3::text
-          AND i.due_date >= $4::date AND i.due_date < ($4::date + INTERVAL '1 month') AND ${t.filtro}
-          ${porTipo ? 'AND btrim(i.payment_term_id) = $5' : ''}
-        ORDER BY i.due_date, i.bill_id, i.installment_id`,
+      `SELECT f.bill_id, f.installment_id, f.document_identification_id AS doc, f.document_number, f.pessoa,
+              to_char(f.issue_date, 'YYYY-MM-DD') AS emissao, to_char(f.due_date, 'YYYY-MM-DD') AS vencimento,
+              f.original_amount, f.aberto, f.baixado, f.valor_parcela, f.frac
+         FROM ${dfcAging.fonte(tipo)} f
+        WHERE f.centro_id = $2 AND f.conta = $3::text
+          AND f.due_date >= $4::date AND f.due_date < ($4::date + INTERVAL '1 month')
+          ${porTipo ? 'AND f.tipo_parcela = $5' : ''}
+        ORDER BY f.due_date, f.bill_id, f.installment_id`,
       [empresaId, centroId, String(conta), `${mes}-01`, ...(porTipo ? [tipoParcela] : [])]
     );
     const { rows: base } = await pool.query(`SELECT MAX(atualizado_em) AS em FROM ${t.parcelas} WHERE empresa_id = $1`, [empresaId]);
     if (rows.length) bases.push({ tipo, em: base[0].em });
     rows.forEach((r) => {
-      const bruto = (Number(r.valor_parcela) * Number(r.rateio)) / 100;
+      const bruto = Number(r.valor_parcela) * Number(r.frac);
       linhas.push({
         lado: tipo === 'receber' ? 'A receber' : 'A pagar',
         titulo: `${r.bill_id}/${r.installment_id}`,
@@ -263,11 +260,10 @@ async function aging(empresaId, centroId, conta, mes, tipoParcela) {
         emissao: r.emissao,
         vencimento: r.vencimento,
         original: Number(r.original_amount || 0),
-        desconto: Number(r.discount_amount || 0),
-        taxas: Number(r.tax_amount || 0),
+        aberto: r2(r.aberto),
+        baixado: r2(r.baixado),
         valor_parcela: r2(r.valor_parcela),
-        saldo: r.balance_amount === null ? null : Number(r.balance_amount),
-        rateio: Number(r.rateio) / 100,
+        rateio: Number(r.frac),
         valor: r2(bruto * t.sinal),
         _bruto: bruto * t.sinal,
       });
@@ -302,10 +298,9 @@ async function aging(empresaId, centroId, conta, mes, tipoParcela) {
           col('emissao', 'Emissão', 'data'),
           col('vencimento', 'Vencimento', 'data'),
           col('original', 'Original', 'moeda'),
-          col('desconto', 'Desconto', 'moeda'),
-          col('taxas', 'Taxas', 'moeda'),
+          col('aberto', 'Saldo em aberto (Aging)', 'moeda'),
+          col('baixado', 'Baixado no mês', 'moeda'),
           col('valor_parcela', 'Valor parcela', 'moeda'),
-          col('saldo', 'Saldo aberto', 'moeda'),
           col('rateio', 'Rateio', 'pct'),
           col('valor', 'No DFC', 'moeda'),
         ],
@@ -315,7 +310,7 @@ async function aging(empresaId, centroId, conta, mes, tipoParcela) {
       {
         tipo: 'nota',
         texto:
-          'Valor da parcela: a receber = original − desconto + taxas; a pagar = original + desconto − taxas, lançado negativo (saída). Cada parcela cai no mês do vencimento, pelo % do rateio da natureza no centro de custo. Previsões financeiras (documento PREVISÃO) não entram.',
+          'Valor da parcela = o número do Aging List: em aberto, o saldo do Aging (a receber: saldo corrigido; a pagar: saldo − desconto − imposto), mais o que foi baixado com dinheiro (recebimento/pagamento ou adiantamento) do mês do vencimento em diante. Parcela baixada antes do mês do vencimento (antecipação, reparcelamento, distrato, substituição) não entra. A pagar é lançado negativo (saída). Cada parcela cai no mês do vencimento, pelo rateio do Aging (% da linha ÷ soma dos % da parcela). Previsões financeiras não entram.',
       },
     ],
   };
