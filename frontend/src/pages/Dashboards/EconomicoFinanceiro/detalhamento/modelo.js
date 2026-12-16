@@ -114,7 +114,7 @@ export function escopo(B, { centros = [], ...filtros } = {}) {
     // Conta bancária escolhida: só o realizado (o em aberto não tem conta) — o em aberto sai.
     if (contas && (x.tipo === 'A' || contas(x.L.conta?.id ?? null))) return;
     if (docs && docs(item.doc ?? null)) return;
-    if (planos && planos(x.nat)) return;
+    if (planos && planos(x.nat === null ? null : String(x.nat))) return; // o filtro guarda o código como texto; aqui ele é número
     const lado = ladoPessoa(x);
     // Com cliente e/ou fornecedor escolhido, só entra quem é dele: o outro lado (se não foi filtrado) e o
     // lançamento do banco sem título ficam de fora.
