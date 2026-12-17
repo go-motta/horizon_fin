@@ -339,9 +339,15 @@ async function consultarNFSe(agent, cnpj, ultNsuInicial) {
       try {
         resposta = await httpsRequest({ method: 'GET', url, agent, headers: { Accept: 'application/json' } });
       } catch (err) {
-        mensagem = `Erro de rede na NFS-e: ${err.message}`;
-        console.error(`[espiao-nfse] pagina=${paginas} tentativa=${tentativa} erro de rede: code=${err.code} message=${err.message}`);
+        console.error(`[espiao-nfse] cnpj=${cnpj} pagina=${paginas} tentativa=${tentativa} erro de rede: code=${err.code} message=${err.message}`);
         resposta = null;
+        // A ADN derruba a conexão depois de muitas chamadas seguidas: espera e
+        // tenta de novo. Outros erros (certificado, tempo limite) não adiantam repetir.
+        if (err.code === 'ECONNRESET' && tentativa < 4) {
+          await sleep(2 ** (tentativa + 1) * 1000);
+          continue;
+        }
+        mensagem = `Erro de rede na NFS-e: ${err.message}`;
         break;
       }
 
@@ -415,7 +421,8 @@ function ehEventoNfse(xmlBuffer) {
 
 function extrairInfoNfse(xmlBuffer) {
   const texto = xmlBuffer.toString('utf-8');
-  const idInvoiceMatch = texto.match(/Id="NFSe?(\d+)"/);
+  // A chave pode ter letras no fim (leiaute 1.02, fim de 2026: "...0000HXE52").
+  const idInvoiceMatch = texto.match(/Id="NFSe?([0-9A-Z]+)"/);
   if (!idInvoiceMatch) {
     return { chave: null, emissor: null, destinatario: null, dataEmissao: null, numero: null, serie: null };
   }
@@ -799,6 +806,8 @@ async function consultarEmpresa(empresaId) {
   const cUFAutor = codigoUf(empresa.estado);
   const resultados = [];
   for (const certificado of certificados) {
+    // Respiro entre certificados, pra não disparar o limite de chamadas da ADN.
+    if (resultados.length > 0) await sleep(1000);
     const resultado = await consultarPorCertificado(empresaId, certificado, cUFAutor);
     resultados.push({ ...resultado, nomeCertificado: certificado.nome });
   }
@@ -1282,4 +1291,5 @@ module.exports = {
   extrairTagDentroDe,
   extrairMotivoErroAdn,
   consultarNFSe,
+  extrairInfoNfse,
 };

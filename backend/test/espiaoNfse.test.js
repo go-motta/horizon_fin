@@ -8,10 +8,11 @@ const chamadas = [];
 let respostas = [];
 http.httpsRequest = async ({ url }) => {
   chamadas.push(url);
-  const { status, corpo } = respostas.shift();
+  const { status, corpo, erro } = respostas.shift();
+  if (erro) throw Object.assign(new Error(`read ${erro}`), { code: erro });
   return { statusCode: status, headers: {}, body: Buffer.from(JSON.stringify(corpo)) };
 };
-const { consultarNFSe, extrairMotivoErroAdn } = require('../src/modules/espiao-nfe-nfse/espiao.service');
+const { consultarNFSe, extrairMotivoErroAdn, extrairInfoNfse } = require('../src/modules/espiao-nfe-nfse/espiao.service');
 
 test.beforeEach(() => {
   chamadas.length = 0;
@@ -46,4 +47,25 @@ test('NFS-e: motivo da recusa usa os erros listados; corpo inválido não quebra
     'E2244 - Parâmetros inválidos'
   );
   assert.strictEqual(extrairMotivoErroAdn('<html>'), '');
+});
+
+test('NFS-e: conexão derrubada pela ADN é tentada de novo', async () => {
+  respostas = [{ erro: 'ECONNRESET' }, { status: 404, corpo: {} }];
+  const r = await consultarNFSe(null, '11222333000181', 0);
+  assert.strictEqual(chamadas.length, 2);
+  assert.strictEqual(r.mensagem, '');
+});
+
+test('NFS-e: outro erro de rede não é repetido e vira mensagem', async () => {
+  respostas = [{ erro: 'EPROTO' }];
+  const r = await consultarNFSe(null, '11222333000181', 0);
+  assert.strictEqual(chamadas.length, 1);
+  assert.match(r.mensagem, /Erro de rede na NFS-e/);
+});
+
+test('NFS-e: chave com letras (leiaute 1.02) e só com números', () => {
+  const chave = (c) => extrairInfoNfse(Buffer.from(`<NFSe><infNFSe Id="NFS${c}"><nNFSe>13</nNFSe></infNFSe></NFSe>`)).chave;
+  const base = '330455721122233300018100000000000132612700';
+  assert.strictEqual(chave(`${base}00HXE529`), `${base}00HXE529`);
+  assert.strictEqual(chave(`${base}00123456`), `${base}00123456`);
 });
