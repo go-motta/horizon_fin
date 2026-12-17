@@ -304,7 +304,27 @@ function extrairEventoNfe(xmlBuffer) {
 // NFS-e — ADN nacional (REST + mTLS, polling por NSU)
 // ────────────────────────────────────────────────────────────────
 
-async function consultarNFSe(agent, ultNsuInicial) {
+// Motivo da recusa da ADN, do corpo da resposta: códigos/descrições de `Erros`
+// quando vêm; senão o StatusProcessamento (a ADN também recusa com a lista
+// de erros vazia).
+function extrairMotivoErroAdn(corpo) {
+  let payload;
+  try {
+    payload = JSON.parse(corpo);
+  } catch {
+    return '';
+  }
+  const erros = payload?.Erros || payload?.erros;
+  const textos = (Array.isArray(erros) ? erros : [])
+    .map((e) => [e?.Codigo ?? e?.codigo, e?.Descricao ?? e?.descricao].filter(Boolean).join(' - '))
+    .filter(Boolean);
+  return textos.join('; ') || payload?.StatusProcessamento || '';
+}
+
+// cnpjConsulta vai sempre na URL: desde 31/10/2026 a ADN recusa (HTTP 400,
+// REJEICAO sem nenhum erro listado) a consulta que só se identifica pelo
+// certificado. `mensagem` só vem preenchida quando a consulta falhou.
+async function consultarNFSe(agent, cnpj, ultNsuInicial) {
   const encontradas = [];
   let ultNsu = Number(ultNsuInicial) || 0;
   let paginas = 0;
@@ -312,7 +332,7 @@ async function consultarNFSe(agent, ultNsuInicial) {
 
   while (paginas < MAX_PAGINAS) {
     paginas++;
-    const url = `${NFSE_BASE_URL}/DFe/${ultNsu}`;
+    const url = `${NFSE_BASE_URL}/DFe/${ultNsu}?cnpjConsulta=${cnpj}`;
 
     let resposta = null;
     for (let tentativa = 0; tentativa < 5; tentativa++) {
@@ -336,7 +356,10 @@ async function consultarNFSe(agent, ultNsuInicial) {
     console.log(`[espiao-nfse] pagina=${paginas} url=${url} status=${resposta.statusCode}`);
     if (resposta.statusCode === 204 || resposta.statusCode === 404) break;
     if (resposta.statusCode >= 400) {
-      mensagem = `ADN retornou HTTP ${resposta.statusCode}.`;
+      const corpo = resposta.body.toString('utf-8');
+      const motivo = extrairMotivoErroAdn(corpo);
+      mensagem = `ADN retornou HTTP ${resposta.statusCode}${motivo ? ` (${motivo})` : ''}.`;
+      console.error(`[espiao-nfse] cnpj=${cnpj} pagina=${paginas} recusada: status=${resposta.statusCode} corpo=${corpo.slice(0, 500)}`);
       break;
     }
 
@@ -697,7 +720,7 @@ async function consultarPorCertificado(empresaId, certificado, cUFAutor) {
     if (salvou) salvasNfe++;
   }
 
-  const resultadoNfse = await consultarNFSe(agent, ultNsuNfse);
+  const resultadoNfse = await consultarNFSe(agent, cnpj, ultNsuNfse);
   let salvasNfse = 0;
   let naoReconhecidosNfse = 0;
   for (const doc of resultadoNfse.notas) {
@@ -730,9 +753,12 @@ async function consultarPorCertificado(empresaId, certificado, cUFAutor) {
     ultimoNsuNfse: resultadoNfse.ultNsu,
   });
 
-  const mensagemBase = resultadoNfe.bloqueado
-    ? resultadoNfe.mensagem
-    : resultadoNfe.mensagem || resultadoNfse.mensagem || 'Consulta concluída.';
+  // A falha da NFS-e entra junto com a mensagem da NF-e (que quase sempre vem
+  // preenchida): antes ela era descartada e a tela dizia só "Consulta concluída".
+  const mensagemBase =
+    [resultadoNfe.mensagem, resultadoNfse.mensagem && `Falha na NFS-e: ${resultadoNfse.mensagem}`]
+      .filter(Boolean)
+      .join(' — ') || 'Consulta concluída.';
 
   return {
     certificadoId: certificado.id,
@@ -1254,4 +1280,6 @@ module.exports = {
   listNotasInativadasPorCertificado,
   extrairTagTexto,
   extrairTagDentroDe,
+  extrairMotivoErroAdn,
+  consultarNFSe,
 };
