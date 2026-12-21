@@ -19,6 +19,11 @@ const { alertar } = require('./alertasSeguranca.service');
 // Contadores em memória do processo: reiniciar o backend zera as janelas.
 // O MCP (/api/mcp, /api/mcp-oauth, /.well-known) é robô autorizado — só o
 // limite estourado dele conta.
+// A API pública Horizon (/api/v1) também é feita pra robô: chamada com chave
+// ou token reconhecidos (req.apiHorizon, ver api-horizon/v1/autenticacao.js)
+// não alerta — o limite por chave já segura o volume e toda chamada fica em
+// Integrações > API Horizon > Chamadas. Sem chave/token válidos (chutando
+// chaves) e o limite por IP, que barra antes de identificar a chave, alertam.
 
 const MIN = 60 * 1000;
 const HORA = 60 * MIN;
@@ -276,6 +281,7 @@ function usernameDigitado(req) {
 function analisarResposta(req, res) {
   const caminho = String(req.originalUrl || req.url || '').split('?')[0];
   if (caminho === '/api/health') return;
+  if (caminho.startsWith('/api/v1/') && req.apiHorizon?.chaveId) return;
   const status = res.statusCode;
   const ip = ipDe(req);
   const userAgent = userAgentDe(req);
