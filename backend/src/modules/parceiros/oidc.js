@@ -21,12 +21,15 @@ const { PREFIXO_CLIENT_ID, PREFIXO_SECRET_OFICIAL, hashSegredo } = require('./co
 //   4. sub desconhecido → o parceiro mostra o login dele e grava o vínculo; conhecido → entra direto.
 // Escopo profile: nome no id_token e no userinfo; a foto do usuário (picture, a data URI do cadastro) só no
 // userinfo, para o id_token continuar pequeno (pedido do usuário em 29/12/2026, para o jogo Baía do Alicerce).
+// Escopo empresas (só no userinfo): as empresas ativas do usuário, [{ id, nome }] (id do Horizon em texto; nome
+// fantasia ou razão social; sem CNPJ), e master (true para MASTER, que recebe todas as empresas ativas). Pedido
+// do usuário em 29/12/2026, para o jogo Do Lote à Chave jogar na empresa do Horizon de cada um.
 // Documentação para o parceiro: api-docs (grupo "Login com Horizon").
 
 const CODIGO_SEGUNDOS = 60;
 const ID_TOKEN_SEGUNDOS = 5 * 60;
 const ACCESS_TOKEN_SEGUNDOS = 10 * 60;
-const ESCOPOS = ['openid', 'profile', 'email'];
+const ESCOPOS = ['openid', 'profile', 'email', 'empresas'];
 
 const issuer = () => `${env.apiHorizon.publicUrl}/v1`;
 const urlUserinfo = () => `${issuer()}/oauth/userinfo`;
@@ -105,7 +108,7 @@ function descoberta(req, res) {
     id_token_signing_alg_values_supported: ['RS256'],
     token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
     code_challenge_methods_supported: ['S256'],
-    claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'name', 'email', 'picture'],
+    claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'name', 'email', 'picture', 'empresas', 'master'],
     authorization_response_iss_parameter_supported: true,
     request_parameter_supported: false,
     request_uri_parameter_supported: false,
@@ -231,6 +234,19 @@ async function token(req, res, next) {
   }
 }
 
+// Escopo empresas: as empresas ativas do usuário (MASTER: todas as ativas), como o resto do Horizon as enxerga.
+async function empresasDoUsuario(usuarioId, master) {
+  const nome = "COALESCE(NULLIF(TRIM(e.nome_fantasia), ''), e.razao_social)";
+  const { rows } = master
+    ? await pool.query(`SELECT e.id, ${nome} AS nome FROM empresas e WHERE e.ativo ORDER BY 2, 1`)
+    : await pool.query(
+        `SELECT e.id, ${nome} AS nome FROM usuarios_empresas ue JOIN empresas e ON e.id = ue.empresa_id AND e.ativo
+         WHERE ue.usuario_id = $1 ORDER BY 2, 1`,
+        [usuarioId]
+      );
+  return rows.map((r) => ({ id: String(r.id), nome: r.nome }));
+}
+
 async function userinfo(req, res, next) {
   try {
     const invalido = (descricao) => erroOAuth(res, 401, 'invalid_token', descricao, `Bearer error="invalid_token", error_description="${descricao}"`);
@@ -256,7 +272,7 @@ async function userinfo(req, res, next) {
     const {
       rows: [u],
     } = await pool.query(
-      `SELECT u.nome, u.email, u.avatar_url FROM parceiros_usuarios pu
+      `SELECT u.id, u.permissao, u.nome, u.email, u.avatar_url FROM parceiros_usuarios pu
        JOIN parceiros p ON p.id = pu.parceiro_id AND p.status = 'APROVADO' AND p.client_id = $2
        JOIN usuarios u ON u.id = pu.usuario_id AND u.ativo
        WHERE pu.sub = $1`,
@@ -264,11 +280,13 @@ async function userinfo(req, res, next) {
     );
     if (!u) return invalido('Aplicativo suspenso ou usuário inativo.');
     const escopos = String(payload.scope || '').split(' ');
+    const master = u.permissao === 'MASTER';
     return res.json({
       sub: payload.sub,
       ...(escopos.includes('profile') && { name: u.nome }),
       ...(escopos.includes('profile') && fotoValida(u.avatar_url) && { picture: u.avatar_url }),
       ...(escopos.includes('email') && u.email && { email: u.email }),
+      ...(escopos.includes('empresas') && { empresas: await empresasDoUsuario(u.id, master), master }),
     });
   } catch (err) {
     next(err);
