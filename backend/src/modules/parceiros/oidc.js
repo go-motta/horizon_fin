@@ -19,6 +19,8 @@ const { PREFIXO_CLIENT_ID, PREFIXO_SECRET_OFICIAL, hashSegredo } = require('./co
 //   3. O servidor do parceiro troca o code em POST /v1/oauth/token (client_id + client_secret
 //      oficial) e recebe o id_token (RS256) com o sub — fixo por usuário e por parceiro.
 //   4. sub desconhecido → o parceiro mostra o login dele e grava o vínculo; conhecido → entra direto.
+// Escopo profile: nome no id_token e no userinfo; a foto do usuário (picture, a data URI do cadastro) só no
+// userinfo, para o id_token continuar pequeno (pedido do usuário em 29/12/2026, para o jogo Baía do Alicerce).
 // Documentação para o parceiro: api-docs (grupo "Login com Horizon").
 
 const CODIGO_SEGUNDOS = 60;
@@ -29,6 +31,8 @@ const ESCOPOS = ['openid', 'profile', 'email'];
 const issuer = () => `${env.apiHorizon.publicUrl}/v1`;
 const urlUserinfo = () => `${issuer()}/oauth/userinfo`;
 const sha256 = (texto) => crypto.createHash('sha256').update(texto).digest('hex');
+// Foto do cadastro (usuarios.avatar_url): só data URI de imagem segue para o parceiro.
+const fotoValida = (avatar) => typeof avatar === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar);
 const base64urlSha256 = (texto) => crypto.createHash('sha256').update(texto).digest('base64url');
 
 function iguais(hashHex, outroHex) {
@@ -101,7 +105,7 @@ function descoberta(req, res) {
     id_token_signing_alg_values_supported: ['RS256'],
     token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
     code_challenge_methods_supported: ['S256'],
-    claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'name', 'email'],
+    claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'name', 'email', 'picture'],
     authorization_response_iss_parameter_supported: true,
     request_parameter_supported: false,
     request_uri_parameter_supported: false,
@@ -252,7 +256,7 @@ async function userinfo(req, res, next) {
     const {
       rows: [u],
     } = await pool.query(
-      `SELECT u.nome, u.email FROM parceiros_usuarios pu
+      `SELECT u.nome, u.email, u.avatar_url FROM parceiros_usuarios pu
        JOIN parceiros p ON p.id = pu.parceiro_id AND p.status = 'APROVADO' AND p.client_id = $2
        JOIN usuarios u ON u.id = pu.usuario_id AND u.ativo
        WHERE pu.sub = $1`,
@@ -263,6 +267,7 @@ async function userinfo(req, res, next) {
     return res.json({
       sub: payload.sub,
       ...(escopos.includes('profile') && { name: u.nome }),
+      ...(escopos.includes('profile') && fotoValida(u.avatar_url) && { picture: u.avatar_url }),
       ...(escopos.includes('email') && u.email && { email: u.email }),
     });
   } catch (err) {
