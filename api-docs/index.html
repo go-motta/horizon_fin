@@ -286,6 +286,23 @@
           </div>
         </section>
 
+        <!-- Login com Horizon: usuários de uma empresa (servidor a servidor) — backend/src/modules/parceiros/oidc.js (usuariosDaEmpresa) -->
+        <section id="login-horizon-usuarios" data-grupo="login-horizon" class="rounded-card bg-white p-5 shadow-card sm:p-8">
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-primary-600">Login com Horizon</p>
+          <h2 class="mt-1 text-lg font-semibold text-gray-900">Usuários de uma empresa</h2>
+          <div class="prosa mt-4">
+            <p><code class="ic">GET <span data-url-base></span>/parceiros/usuarios?empresa=&lt;id&gt;&amp;busca=&lt;texto&gt;</code></p>
+            <p>Para cadastrar no seu sistema os usuários de uma empresa do Horizon <strong>antes</strong> do primeiro login deles. Chamada do seu servidor, com as mesmas credenciais do <code class="ic">/oauth/token</code>: <code class="ic">Authorization: Basic base64(client_id:client_secret)</code>, com o client_secret oficial (<code class="ic">hzps_…</code>).</p>
+            <p>Só funciona para o aplicativo com a permissão <strong>Consulta de usuários</strong>, liberada pelo administrador do Horizon no cadastro do parceiro. Sem ela, a resposta é <code class="ic">403 access_denied</code>.</p>
+            <ul>
+              <li><code class="ic">empresa</code> (obrigatório): id da empresa no Horizon — o mesmo <code class="ic">id</code> do escopo <code class="ic">empresas</code> do userinfo.</li>
+              <li><code class="ic">busca</code> (opcional): parte do nome, do login ou do e-mail. Até 50 usuários por resposta, em ordem de nome.</li>
+            </ul>
+            <p>Resposta: <code class="ic">{ empresa: { id, nome }, usuarios: [{ sub, nome, login, email, master, primeiro_acesso_pendente }], limite }</code>. O <code class="ic">sub</code> é o mesmo que o id_token do Login com Horizon vai trazer quando a pessoa entrar — use-o para ligar o cadastro ao login. <strong>Nunca há senha</strong>: quem confere a senha é sempre o Horizon. Quem tem <code class="ic">primeiro_acesso_pendente</code> só consegue entrar depois de concluir o primeiro acesso ao Horizon.</p>
+            <p>Erros no padrão OAuth (<code class="ic">{ error, error_description }</code>): <code class="ic">401 invalid_client</code>, <code class="ic">403 access_denied</code>, <code class="ic">400 invalid_request</code> (sem empresa) e <code class="ic">404 invalid_request</code> (empresa inexistente ou inativa). Limite de 60 consultas por minuto.</p>
+          </div>
+        </section>
+
         <!-- Convenções -->
         <section id="convencoes" class="rounded-card bg-white p-5 shadow-card sm:p-8">
           <h2 class="text-lg font-semibold text-gray-900">Convenções</h2>

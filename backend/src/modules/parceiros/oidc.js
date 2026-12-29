@@ -353,4 +353,85 @@ async function autorizar(usuarioId, q = {}) {
   return { aplicativo: p.app_nome, redirect: montarUrl(p.url_callback, { code: codigo, state, iss: issuer() }) };
 }
 
-module.exports = { issuer, urlConectar, descoberta, jwks, token, userinfo, autorizar };
+// ───────────────────────── usuários de uma empresa (servidor a servidor) ─────────────────────────
+// GET /v1/parceiros/usuarios?empresa=<id>&busca=<nome, login ou e-mail>: o parceiro (client_id + client_secret
+// oficial, como no /oauth/token) consulta os usuários ativos de uma empresa do Horizon, para cadastrá-los no
+// sistema dele antes do primeiro login. Só para o parceiro com a permissão "usuarios", liberada pelo
+// administrador em Cadastros › Parceiros. Devolve o mesmo sub do Login com Horizon (criado aqui, se o usuário
+// ainda não entrou no parceiro), nome, login e e-mail — nunca a senha: quem confere a senha é sempre o Horizon.
+// Pedido do usuário em 29/12/2026, para o Horizon RH cadastrar os usuários de cada grupo.
+const USUARIOS_LIMITE = 50;
+
+async function usuariosDaEmpresa(req, res, next) {
+  try {
+    const cred = credenciaisDoCliente(req);
+    const clienteInvalido = () =>
+      erroOAuth(res, 401, 'invalid_client', 'client_id ou client_secret inválido, ou aplicativo não aprovado.', 'Basic realm="Horizon"');
+    if (
+      typeof cred.clientId !== 'string' ||
+      typeof cred.clientSecret !== 'string' ||
+      !cred.clientId.startsWith(PREFIXO_CLIENT_ID) ||
+      !cred.clientSecret.startsWith(PREFIXO_SECRET_OFICIAL)
+    ) {
+      return clienteInvalido();
+    }
+    const {
+      rows: [p],
+    } = await pool.query('SELECT id, status, secret_oficial_hash, permissoes FROM parceiros WHERE client_id = $1', [cred.clientId]);
+    if (!p || !iguais(p.secret_oficial_hash, hashSegredo(cred.clientSecret)) || p.status !== 'APROVADO') return clienteInvalido();
+    if (!(p.permissoes || []).includes('usuarios')) {
+      return erroOAuth(res, 403, 'access_denied', 'O aplicativo não tem a permissão de consultar usuários. Peça a liberação ao administrador do Horizon.');
+    }
+
+    const empresaId = Number(req.query.empresa);
+    if (!Number.isInteger(empresaId) || empresaId <= 0) return erroOAuth(res, 400, 'invalid_request', 'Informe empresa (id da empresa no Horizon).');
+    const busca = typeof req.query.busca === 'string' ? req.query.busca.trim().slice(0, 80) : '';
+    const nomeEmpresa = "COALESCE(NULLIF(TRIM(e.nome_fantasia), ''), e.razao_social)";
+    const {
+      rows: [empresa],
+    } = await pool.query(`SELECT e.id, ${nomeEmpresa} AS nome FROM empresas e WHERE e.id = $1 AND e.ativo`, [empresaId]);
+    if (!empresa) return erroOAuth(res, 404, 'invalid_request', 'Empresa não encontrada ou inativa.');
+
+    const filtro = busca ? `AND (u.nome ILIKE $2 OR u.username ILIKE $2 OR u.email ILIKE $2)` : '';
+    const { rows: usuarios } = await pool.query(
+      `SELECT u.id, u.nome, u.username, u.email, u.permissao = 'MASTER' AS master, u.primeiro_acesso
+         FROM usuarios_empresas ue JOIN usuarios u ON u.id = ue.usuario_id AND u.ativo
+        WHERE ue.empresa_id = $1 ${filtro}
+        ORDER BY u.nome, u.id LIMIT ${USUARIOS_LIMITE}`,
+      busca ? [empresaId, `%${busca.replace(/[\\%_]/g, '\\$&')}%`] : [empresaId]
+    );
+    const subs = new Map();
+    for (const u of usuarios) {
+      await pool.query(
+        `INSERT INTO parceiros_usuarios (parceiro_id, usuario_id, sub) VALUES ($1, $2, $3)
+         ON CONFLICT (parceiro_id, usuario_id) DO NOTHING`,
+        [p.id, u.id, `hzu_${crypto.randomBytes(16).toString('base64url')}`]
+      );
+    }
+    if (usuarios.length) {
+      const { rows } = await pool.query('SELECT usuario_id, sub FROM parceiros_usuarios WHERE parceiro_id = $1 AND usuario_id = ANY($2::int[])', [
+        p.id,
+        usuarios.map((u) => u.id),
+      ]);
+      rows.forEach((r) => subs.set(r.usuario_id, r.sub));
+    }
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      empresa: { id: String(empresa.id), nome: empresa.nome },
+      usuarios: usuarios.map((u) => ({
+        sub: subs.get(u.id),
+        nome: u.nome,
+        login: u.username,
+        email: u.email || null,
+        master: u.master,
+        // Quem ainda não concluiu o primeiro acesso ao Horizon não consegue entrar nos aplicativos (ver autorizar).
+        primeiro_acesso_pendente: Boolean(u.primeiro_acesso),
+      })),
+      limite: USUARIOS_LIMITE,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = { issuer, urlConectar, descoberta, jwks, token, userinfo, autorizar, usuariosDaEmpresa };

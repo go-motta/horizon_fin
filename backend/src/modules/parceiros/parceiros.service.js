@@ -218,7 +218,9 @@ async function reativar(id, usuarioId) {
 // Permissões do navegador que o aplicativo pode pedir dentro do Horizon (iframe). Uma a uma, pelo
 // administrador: o navegador guarda o "permitir" em nome do Horizon, então liberar para todos faria a
 // permissão dada a um parceiro valer para os outros.
-const PERMISSOES = { localizacao: 'Localização' };
+// usuarios: não é do navegador — libera GET /v1/parceiros/usuarios (oidc.js), para o parceiro cadastrar os
+// usuários de uma empresa antes do primeiro login (Horizon RH, 29/12/2026).
+const PERMISSOES = { localizacao: 'Localização', usuarios: 'Consulta de usuários' };
 
 async function definirPermissoes(id, usuarioId, pedido) {
   await emTransacao(async (cliente) => {

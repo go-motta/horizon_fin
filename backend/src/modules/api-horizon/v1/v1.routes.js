@@ -135,6 +135,13 @@ router.get('/oauth/jwks', oidc.jwks);
 router.post('/oauth/token', limiteOidcToken, formulario, oidc.token);
 router.get('/oauth/userinfo', oidc.userinfo);
 router.post('/oauth/userinfo', formulario, oidc.userinfo);
+// Usuários de uma empresa, servidor a servidor (client_id + secret oficial; só com a permissão "usuarios").
+const limiteUsuariosParceiro = limite({
+  limit: 60,
+  chave: (req) => `parceiro-usuarios:${ipKeyGenerator(req.ip)}`,
+  mensagem: 'Muitas consultas de usuários em pouco tempo. Aguarde um minuto.',
+});
+router.get('/parceiros/usuarios', limiteUsuariosParceiro, oidc.usuariosDaEmpresa);
 
 // Grupo Notas fiscais (Espião NF-e / NFS-e). Grupo novo: mesmo padrão — token, limite e
 // exigirGrupo('<id>') (cadastrado em ../grupos.js e documentado em api-docs/src/endpoints.js).

@@ -447,6 +447,12 @@ export default function ParceiroModal({ parceiroId, onFechar, onAlterado }) {
                   rotulo="Localização"
                   descricao="Libere só para quem precisa: o navegador guarda o “permitir” em nome do Horizon, não do aplicativo."
                 />
+                <Interruptor
+                  ligado={(p.permissoes || []).includes('usuarios')}
+                  onChange={(ligado) => alternarPermissao('usuarios', ligado)}
+                  rotulo="Consulta de usuários"
+                  descricao="O aplicativo pode listar nome, login e e-mail dos usuários de uma empresa (nunca a senha), para cadastrá-los antes do primeiro login."
+                />
               </Bloco>
               <Bloco titulo="Responsável técnico">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

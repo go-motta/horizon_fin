@@ -75,6 +75,7 @@ export const GRUPOS = [
     referencias: [
       ['login-horizon', 'Passo a passo'],
       ['login-horizon-exemplo', 'Exemplo'],
+      ['login-horizon-usuarios', 'Usuários de uma empresa'],
     ],
   },
 ];
